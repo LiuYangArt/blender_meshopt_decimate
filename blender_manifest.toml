@@ -1,0 +1,22 @@
+schema_version = "1.0.0"
+
+id = "meshopt_decimate"
+version = "1.0.0"
+name = "MeshOpt Decimate"
+tagline = "Attribute-aware mesh decimation powered by zeux/meshoptimizer"
+maintainer = "LiuYang"
+website = "https://github.com/LiuYangArt/blender_meshopt_decimate"
+type = "add-on"
+tags = ["3D View", "Modeling", "Object", "Pipeline"]
+blender_version_min = "4.2.0"
+platforms = ["windows-x64"]
+license = ["SPDX:GPL-2.0-or-later"]
+
+[build]
+paths_exclude_pattern = [
+  "__pycache__/",
+  ".git/",
+  "tests/",
+  "scripts/",
+  "*.zip",
+]
