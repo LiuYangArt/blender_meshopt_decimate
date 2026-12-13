@@ -4,7 +4,7 @@
 
 ## 安装方式
 
-1. 从 [Releases](https://github.com/LiuYangArt/blender_meshopt_decimate/releases) 下载最新的 `meshopt_decimate-1.0.0.zip`（Windows x64）。
+1. 从 [Releases](https://github.com/LiuYangArt/blender_meshopt_decimate/releases) 下载最新的 `meshopt_decimate-1.1.0.zip`（Windows x64）。
 2. 直接将 `.zip` 拖入 Blender 4.2+ / 5.2+ 视口，或在 **Edit → Preferences → Get Extensions → Install from Disk** 安装启用。
 
 ## 功能特点
@@ -12,9 +12,11 @@
 - **UV / 法线感知减面**：调用 `meshopt_simplifyWithAttributes`（可选 v1.3 `meshopt_simplifyWithUpdate`），自动按 UV 跨度归一化权重，保留多套 UV、顶点色与自定义法线。
 - **多材质槽自动保边**：材质交界顶点自动加锁防开缝。
 - **Vertex Group 局部保护**：支持 `LOCK`（硬锁定）与 `PRIORITY`（高优先保留）两种模式。
-- **4 套实战预设**：
+- **薄壳自动去背面 + 封边（v1.1 新增）**：针对 1~5mm Solidify / Marvelous Designer 超薄双层布料（如窗帘、床单），减面前自动按世界空间厚度识别正反双壳配对并剥离背面与冗余封边，彻底根治减面后的背面穿帮（配合 UE `Two-Sided` 材质可无损压至 15k~25k 面）。
+- **5 套实战预设**：
   - `常规 / 软包`（`STANDARD_SOFT`）：沙发、靠垫、扶手椅。
-  - `双面薄布`（`THIN_CLOTH`）：窗帘、床单、毛毯（`weld=0`，防止薄布正反面焊穿导致 UV 穿插）。
+  - `双面薄布`（`THIN_CLOTH`）：窗帘、床单、毛毯（保留双面，`weld=0` 防正反面焊穿）。
+  - `薄布转单面 (去背面)`（`THIN_CLOTH_SINGLE`）：自动剥离 1~5mm 超薄双壳背面与封边后减面，配 UE 双面材质。
   - `多碎件 / 植物花盆`（`MULTIPART_FOLIAGE`）：开启 `Prune`，避免闭合大件被压扁。
   - `硬表面`（`HARDSURFACE`）：先 `1°` 平面溶解，再用高法线权重减面。
 - **MaxPart 预警**：减面后自动检测最大连通件保留比，及时提醒异常塌陷。

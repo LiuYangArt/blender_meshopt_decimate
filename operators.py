@@ -130,6 +130,35 @@ class MESHOPT_OT_decimate(bpy.types.Operator):
         precision=2,
     )
 
+    strip_thin_shell: BoolProperty(
+        name="Strip Thin-Shell Backfaces",
+        description="减面前自动剥离超薄 Solidify 双面布料的背面与封边，彻底消除薄布穿帮（UE 配合 Two-Sided 材质）",
+        default=False,
+    )
+    thin_shell_max_thickness: FloatProperty(
+        name="Max Shell Thickness",
+        description="判定正反双壳配对的最大世界空间厚度（默认 6mm）",
+        default=0.006,
+        min=0.0005,
+        max=0.1,
+        precision=4,
+        step=0.05,
+        subtype="DISTANCE",
+    )
+    thin_shell_front_axis: EnumProperty(
+        name="Front Axis",
+        description="对称主布片保留优先朝向（默认 -Y 为 Blender/UE 正面）",
+        items=[
+            ("-Y", "-Y (Front)", "默认正面朝向 -Y"),
+            ("+Y", "+Y (Back)", "保留朝向 +Y 的面"),
+            ("-X", "-X", "保留朝向 -X 的面"),
+            ("+X", "+X", "保留朝向 +X 的面"),
+            ("+Z", "+Z (Up)", "保留朝向 +Z 的面"),
+            ("-Z", "-Z (Down)", "保留朝向 -Z 的面"),
+        ],
+        default="-Y",
+    )
+
     uv_weight: FloatProperty(
         name="UV Weight",
         description="UV 保护权重（内部已按 UV 跨度自动归一化）",
@@ -217,6 +246,9 @@ class MESHOPT_OT_decimate(bpy.types.Operator):
             "regularize",
             "planar_first",
             "planar_angle_deg",
+            "strip_thin_shell",
+            "thin_shell_max_thickness",
+            "thin_shell_front_axis",
             "uv_weight",
             "normal_weight",
             "normals_mode",
@@ -248,6 +280,9 @@ class MESHOPT_OT_decimate(bpy.types.Operator):
             regularize=self.regularize,
             planar_first=self.planar_first,
             planar_angle_deg=self.planar_angle_deg,
+            strip_thin_shell=self.strip_thin_shell,
+            thin_shell_max_thickness=self.thin_shell_max_thickness,
+            thin_shell_front_axis=self.thin_shell_front_axis,
             uv_weight=self.uv_weight,
             normal_weight=self.normal_weight,
             normals_mode=self.normals_mode,
@@ -273,6 +308,7 @@ class MESHOPT_OT_decimate(bpy.types.Operator):
         total_before = 0
         total_after = 0
         total_sec = 0.0
+        total_pairs_removed = 0
         warnings = []
         last_res = None
 
@@ -284,6 +320,7 @@ class MESHOPT_OT_decimate(bpy.types.Operator):
             total_before += res.tris_before
             total_after += res.tris_after
             total_sec += res.elapsed_sec
+            total_pairs_removed += res.thin_shell_pairs_removed
             if res.maxpart_warning:
                 warnings.append(
                     f"{res.object_name} (MaxPart {res.biggest_part_ratio * 100:.1f}% vs Total {res.ratio * 100:.1f}%)"
@@ -291,16 +328,17 @@ class MESHOPT_OT_decimate(bpy.types.Operator):
 
         # Update scene panel summary
         p = getattr(context.scene, "meshopt_decimate", None)
+        strip_tag = f" | 去背 {total_pairs_removed} 组" if total_pairs_removed > 0 else ""
         if p is not None and last_res is not None:
             pct = (total_after / max(1, total_before)) * 100.0
             if len(targets) == 1:
                 p.last_summary = (
                     f"{last_res.tris_before:,} → {last_res.tris_after:,} ({pct:.1f}%) | "
-                    f"{last_res.elapsed_sec:.2f}s | MaxPart {last_res.biggest_part_ratio * 100:.1f}%"
+                    f"{last_res.elapsed_sec:.2f}s | MaxPart {last_res.biggest_part_ratio * 100:.1f}%{strip_tag}"
                 )
             else:
                 p.last_summary = (
-                    f"{len(targets)} 个物体: {total_before:,} → {total_after:,} ({pct:.1f}%) | {total_sec:.2f}s"
+                    f"{len(targets)} 个物体: {total_before:,} → {total_after:,} ({pct:.1f}%) | {total_sec:.2f}s{strip_tag}"
                 )
             p.last_warning = (
                 "MaxPart 偏低，建议改用「多碎件 / 植物花盆」预设: " + ", ".join(warnings)
@@ -311,11 +349,11 @@ class MESHOPT_OT_decimate(bpy.types.Operator):
         if warnings:
             self.report(
                 {"WARNING"},
-                f"MeshOpt 完成: {total_before:,} → {total_after:,} ({total_sec:.2f}s)，但检测到闭合大件被压扁: {'; '.join(warnings)}",
+                f"MeshOpt 完成: {total_before:,} → {total_after:,} ({total_sec:.2f}s{strip_tag})，但检测到闭合大件被压扁: {'; '.join(warnings)}",
             )
         else:
             self.report(
                 {"INFO"},
-                f"MeshOpt 完成 ({len(targets)} 物体): {total_before:,} → {total_after:,} tris ({total_sec:.2f}s)",
+                f"MeshOpt 完成 ({len(targets)} 物体): {total_before:,} → {total_after:,} tris ({total_sec:.2f}s{strip_tag})",
             )
         return {"FINISHED"}

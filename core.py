@@ -12,10 +12,11 @@ import bmesh
 import numpy as np
 
 try:
-    from . import native, presets
+    from . import native, presets, thin_shell
 except ImportError:
     import native
     import presets
+    import thin_shell
 
 
 @dataclass
@@ -31,6 +32,11 @@ class MeshoptConfig:
     regularize: str = "LIGHT"  # "NONE", "LIGHT", "FULL"
     planar_first: bool = False
     planar_angle_deg: float = 1.0
+
+    strip_thin_shell: bool = False
+    thin_shell_max_thickness: float = 0.006  # meters in world space
+    thin_shell_rim_area_ratio: float = 0.08
+    thin_shell_front_axis: str = "-Y"
 
     uv_weight: float = 2.0
     normal_weight: float = 0.5
@@ -69,6 +75,8 @@ class DecimateResult:
     result_error: float = 0.0
     uv_span: float = 0.0
     maxpart_warning: bool = False
+    thin_shell_pairs_removed: int = 0
+    thin_shell_tris_removed: int = 0
     skipped: bool = False
     message: str = ""
 
@@ -167,7 +175,7 @@ def decimate_object(
         ratio = max(0.001, min(1.0, float(cfg.ratio)))
         target_tris = max(4, int(round(tris_before * ratio)))
 
-    if target_tris >= tris_before and not cfg.planar_first and cfg.weld_ratio <= 0.0:
+    if target_tris >= tris_before and not cfg.planar_first and cfg.weld_ratio <= 0.0 and not cfg.strip_thin_shell:
         return DecimateResult(
             object_name=obj.name,
             tris_before=tris_before,
@@ -183,6 +191,20 @@ def decimate_object(
         )
 
     t0 = time.perf_counter()
+
+    # 0.5 Optional thin-shell backface & Solidify rim stripping (before weld/decimate)
+    ts_pairs_removed = 0
+    ts_tris_removed = 0
+    if cfg.strip_thin_shell:
+        ts_res = thin_shell.strip_thin_shell_backfaces(
+            obj,
+            max_thickness=float(cfg.thin_shell_max_thickness),
+            rim_area_ratio=float(cfg.thin_shell_rim_area_ratio),
+            front_axis=str(cfg.thin_shell_front_axis),
+        )
+        ts_pairs_removed = ts_res.pairs_found
+        ts_tris_removed = max(0, ts_res.tris_before - ts_res.tris_after)
+        me = obj.data
 
     # 1. Optional bmesh preprocessing (planar dissolve + weld), headless-safe
     if cfg.planar_first or cfg.weld_ratio > 0.0:
@@ -245,6 +267,8 @@ def decimate_object(
             result_error=0.0,
             uv_span=0.0,
             maxpart_warning=(parts_before > 10) and (biggest_ratio < total_ratio * 0.5),
+            thin_shell_pairs_removed=ts_pairs_removed,
+            thin_shell_tris_removed=ts_tris_removed,
         )
 
     n_verts = len(me.vertices)
@@ -617,4 +641,6 @@ def decimate_object(
         result_error=round(float(res_err.value), 6),
         uv_span=round(uv_span, 3),
         maxpart_warning=maxpart_warning,
+        thin_shell_pairs_removed=ts_pairs_removed,
+        thin_shell_tris_removed=ts_tris_removed,
     )

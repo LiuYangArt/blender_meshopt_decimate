@@ -121,12 +121,57 @@ def test_hardsurface_planar_and_angle_normals():
     print(f"[PASS] hardsurface_planar_and_angle_normals: {res.tris_before} -> {res.tris_after}")
 
 
+def test_strip_thin_shell_synthetic_and_noop():
+    """Verify thin-shell backface stripping removes Solidify backface+rim and is a no-op on thick solids."""
+    from core import MeshoptConfig, decimate_object
+
+    # 1. Synthetic wavy cloth plane with 2mm Solidify modifier (tests sharp-edge fallback strategy)
+    reset()
+    bpy.ops.mesh.primitive_grid_add(x_subdivisions=32, y_subdivisions=32, size=2.0)
+    obj = bpy.context.active_object
+    # Rotate plane upright facing -Y and add gentle wave folds
+    obj.rotation_euler = (math.radians(90.0), 0.0, 0.0)
+    bpy.ops.object.transform_apply(location=False, rotation=True, scale=False)
+    for v in obj.data.vertices:
+        v.co.y += 0.08 * math.sin(v.co.x * 6.0)
+    mod = obj.modifiers.new("solid", "SOLIDIFY")
+    mod.thickness = 0.002  # 2mm thin shell
+    mod.offset = 0.0
+    bpy.ops.object.modifier_apply(modifier=mod.name)
+
+    tris_solid = sum(len(p.vertices) - 2 for p in obj.data.polygons)
+    cfg = MeshoptConfig.from_preset("THIN_CLOTH_SINGLE", target_mode="RATIO", ratio=0.2)
+    res = decimate_object(obj, cfg)
+    assert res.thin_shell_pairs_removed >= 1, f"Expected >=1 thin-shell pair removed, got {res}"
+    assert res.thin_shell_tris_removed > tris_solid * 0.45, f"Backface+rim not stripped enough: {res}"
+    assert res.tris_after > 0 and res.tris_after <= int(tris_solid * 0.25), f"Unexpected tris after: {res}"
+    # Verify remaining normals consistently point toward -Y (no opposite-normal duplicate layer)
+    neg_y = sum(1 for p in obj.data.polygons if p.normal.y < 0.0)
+    assert neg_y == len(obj.data.polygons), f"Expected all surviving faces facing -Y, got {neg_y}/{len(obj.data.polygons)}"
+    print(
+        f"[PASS] strip_thin_shell_synthetic: {tris_solid} -> stripped -{res.thin_shell_tris_removed} "
+        f"(pairs={res.thin_shell_pairs_removed}) -> {res.tris_after} tris"
+    )
+
+    # 2. Regular thick solid sphere (radius 1.0m) must NOT be stripped
+    reset()
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=16, radius=1.0)
+    sphere = bpy.context.active_object
+    cfg_noop = MeshoptConfig.from_preset("THIN_CLOTH_SINGLE", target_mode="RATIO", ratio=0.3)
+    res_noop = decimate_object(sphere, cfg_noop)
+    assert res_noop.thin_shell_pairs_removed == 0, f"Thick sphere falsely stripped: {res_noop}"
+    assert res_noop.thin_shell_tris_removed == 0, f"Thick sphere falsely stripped tris: {res_noop}"
+    assert res_noop.tris_after > 0 and res_noop.tris_after < res_noop.tris_before * 0.5
+    print(f"[PASS] strip_thin_shell_noop_on_solid: {res_noop.tris_before} -> {res_noop.tris_after} (pairs=0)")
+
+
 def test_real_dorm_samples():
-    """Test THIN_CLOTH, STANDARD_SOFT, MULTIPART_FOLIAGE presets on optional local FBX assets."""
+    """Test THIN_CLOTH, THIN_CLOTH_SINGLE, STANDARD_SOFT, MULTIPART_FOLIAGE presets on optional local FBX assets."""
     from core import MeshoptConfig, decimate_object
 
     cases = [
         ("SM_AI_vol8_03_curtain_02.fbx", "THIN_CLOTH", 35000, None),
+        ("SM_AI_vol8_03_curtain_02.fbx", "THIN_CLOTH_SINGLE", 25000, None),
         ("SM_AI_vol8_03_sofa_01.fbx", "STANDARD_SOFT", 40000, {"weld_ratio": 1e-3}),
         ("SM_AI_vol8_03_flower_a_13.fbx", "MULTIPART_FOLIAGE", 15000, None),
     ]
@@ -146,9 +191,13 @@ def test_real_dorm_samples():
         assert res.tris_after > 0 and res.tris_after <= target_tris * 1.15, f"Unexpected tris on {fname}: {res}"
         if preset_name == "MULTIPART_FOLIAGE":
             assert res.biggest_part_ratio >= 0.4, f"Flowerpot crushed! {res}"
+        if preset_name == "THIN_CLOTH_SINGLE":
+            assert res.thin_shell_pairs_removed == 4, f"Expected 4 shell pairs on curtain, got {res}"
+            assert res.parts_after == 4, f"Expected 4 clean parts on stripped curtain, got {res}"
         print(
             f"[PASS] real_sample {fname} ({preset_name}): {res.tris_before} -> {res.tris_after} "
-            f"in {res.elapsed_sec:.2f}s | MaxPart={res.biggest_part_ratio*100:.1f}% | err={res.result_error}"
+            f"in {res.elapsed_sec:.2f}s | MaxPart={res.biggest_part_ratio*100:.1f}% | "
+            f"strip_pairs={res.thin_shell_pairs_removed} | err={res.result_error}"
         )
 
 
@@ -183,6 +232,26 @@ def test_extension_register_operator_and_backup():
             f"[PASS] extension_operator_and_backup: {before} -> {after}, "
             f"summary='{bpy.context.scene.meshopt_decimate.last_summary}'"
         )
+
+        # Also verify THIN_CLOTH_SINGLE through Operator + scene sync
+        reset()
+        bpy.ops.mesh.primitive_grid_add(x_subdivisions=16, y_subdivisions=16, size=2.0)
+        cloth = bpy.context.active_object
+        cloth.rotation_euler = (math.radians(90.0), 0.0, 0.0)
+        bpy.ops.object.transform_apply(location=False, rotation=True, scale=False)
+        solid_mod = cloth.modifiers.new("solid", "SOLIDIFY")
+        solid_mod.thickness = 0.002
+        bpy.ops.object.modifier_apply(modifier=solid_mod.name)
+        bpy.context.scene.meshopt_decimate.preset = "THIN_CLOTH_SINGLE"
+        assert bpy.context.scene.meshopt_decimate.strip_thin_shell is True
+        bpy.context.scene.meshopt_decimate.target_mode = "RATIO"
+        bpy.context.scene.meshopt_decimate.ratio = 0.25
+        ret2 = bpy.ops.meshopt.decimate(use_scene_props=True)
+        assert ret2 == {"FINISHED"}, f"THIN_CLOTH_SINGLE operator failed: {ret2}"
+        assert "去背" in bpy.context.scene.meshopt_decimate.last_summary, (
+            f"Expected strip tag in summary: {bpy.context.scene.meshopt_decimate.last_summary}"
+        )
+        print(f"[PASS] operator_thin_cloth_single: summary='{bpy.context.scene.meshopt_decimate.last_summary}'")
     finally:
         mod.unregister()
         assert not hasattr(bpy.types.Scene, "meshopt_decimate"), "Scene property leaked after unregister"
@@ -193,6 +262,7 @@ if __name__ == "__main__":
     test_multi_uv_and_vertex_color()
     test_vertex_group_lock_and_priority()
     test_hardsurface_planar_and_angle_normals()
+    test_strip_thin_shell_synthetic_and_noop()
     test_real_dorm_samples()
     test_extension_register_operator_and_backup()
     print("\nALL_TESTS_PASSED")

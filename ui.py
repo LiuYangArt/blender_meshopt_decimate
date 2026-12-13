@@ -88,6 +88,35 @@ class MeshOptDecimateProps(bpy.types.PropertyGroup):
         precision=2,
     )
 
+    strip_thin_shell: BoolProperty(
+        name="薄壳去背面 + 封边",
+        description="减面前自动剥离超薄 Solidify 双面布料的背面与封边（配合 UE 双面材质使用）",
+        default=False,
+    )
+    thin_shell_max_thickness: FloatProperty(
+        name="最大壳厚",
+        description="判定双壳正反面配对的最大世界空间厚度（默认 6mm）",
+        default=0.006,
+        min=0.0005,
+        max=0.1,
+        precision=4,
+        step=0.05,
+        subtype="DISTANCE",
+    )
+    thin_shell_front_axis: EnumProperty(
+        name="主正面朝向",
+        description="对称主布片保留优先朝向（默认 -Y）",
+        items=[
+            ("-Y", "-Y (正面)", "默认正面朝向 -Y"),
+            ("+Y", "+Y (背面)", "保留朝向 +Y 的面"),
+            ("-X", "-X", "保留朝向 -X 的面"),
+            ("+X", "+X", "保留朝向 +X 的面"),
+            ("+Z", "+Z (朝上)", "保留朝向 +Z 的面"),
+            ("-Z", "-Z (朝下)", "保留朝向 -Z 的面"),
+        ],
+        default="-Y",
+    )
+
     uv_weight: FloatProperty(name="UV 权重", default=2.0, min=0.0, max=20.0)
     normal_weight: FloatProperty(name="法线权重", default=0.5, min=0.0, max=10.0)
     normals_mode: EnumProperty(
@@ -148,6 +177,14 @@ class VIEW3D_PT_meshopt_decimate(bpy.types.Panel):
         else:
             col.prop(p, "target_tris")
         col.prop(p, "target_error")
+
+        # Thin-Shell Preprocessing (Quick Access)
+        ts_box = layout.box()
+        ts_box.prop(p, "strip_thin_shell", icon="MOD_SOLIDIFY")
+        if p.strip_thin_shell:
+            ts_col = ts_box.column(align=True)
+            ts_col.prop(p, "thin_shell_max_thickness")
+            ts_col.prop(p, "thin_shell_front_axis")
 
         # Vertex Group Protection
         vg_box = layout.box()
